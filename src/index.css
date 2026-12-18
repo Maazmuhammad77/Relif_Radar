@@ -1,0 +1,13 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html, body, #root { min-height: 100%; }
+body { color: #0f172a; -webkit-font-smoothing: antialiased; }
+
+/* Clear, visible keyboard focus everywhere */
+:focus-visible { outline: 3px solid #3b6ea5; outline-offset: 2px; }
+
+.leaflet-container { font-family: inherit; z-index: 0; }
