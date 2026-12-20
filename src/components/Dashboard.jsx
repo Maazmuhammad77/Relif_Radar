@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RotateCcw, ChevronRight, Info } from 'lucide-react'
 import { PRIORITIES, TYPES } from '../lib/analysis.js'
 import IncidentMap from './IncidentMap.jsx'
@@ -15,6 +15,21 @@ export default function Dashboard({ store }) {
   const [showResolved, setShowResolved] = useState(true)
   const [selectedId, setSelectedId] = useState(null)
   const select = useCallback((id) => setSelectedId(id), [])
+  const previousIds = useRef(new Set(incidents.map((i) => i.id)))
+
+  useEffect(() => {
+    const hiddenNewReport = incidents.some((i) =>
+      !previousIds.current.has(i.id) && !i.duplicateOf &&
+      ((priority !== 'All' && i.priority !== priority) || (type !== 'All' && i.type !== type) ||
+        (!showResolved && i.status === 'Resolved'))
+    )
+    previousIds.current = new Set(incidents.map((i) => i.id))
+    if (hiddenNewReport) {
+      setPriority('All')
+      setType('All')
+      setShowResolved(true)
+    }
+  }, [incidents, priority, type, showResolved])
 
   // Confirmed duplicates are grouped into their parent, so they don't count twice.
   const active = useMemo(() => incidents.filter((i) => !i.duplicateOf), [incidents])

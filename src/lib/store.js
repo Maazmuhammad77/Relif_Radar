@@ -3,7 +3,8 @@ import { suggestPriority, findPossibleDuplicate, PRIORITIES, STATUSES, TYPES } f
 import { coordsFor } from './locations.js'
 import { SAMPLE_REPORTS } from '../data/sampleReports.js'
 
-const KEY = 'reliefradar.incidents.v1'
+const KEY = 'reliefradar.incidents.v2'
+const ORDERED_SAMPLES = [...SAMPLE_REPORTS].sort((a, b) => b.minutesAgo - a.minutesAgo)
 
 const nextId = (list) => {
   const ids = new Set(list.map((incident) => incident.id))
@@ -24,6 +25,7 @@ export function buildIncident(input, existing) {
     createdAt,
     status: input.status || 'Pending',
     coords: coordsFor(input.location),
+    isDemo: input.isDemo === true,
   }
   const { priority, reasons } = suggestPriority(base)
   const dup = findPossibleDuplicate(base, existing)
@@ -37,14 +39,12 @@ export function buildIncident(input, existing) {
   }
 }
 
-function seed() {
-  const list = []
+export function seed(existing = []) {
+  const list = [...existing]
   // Oldest first so duplicates point to the earlier report.
-  ;[...SAMPLE_REPORTS]
-    .sort((a, b) => b.minutesAgo - a.minutesAgo)
-    .forEach((r) => {
+  ORDERED_SAMPLES.forEach((r) => {
       const inc = buildIncident(
-        { ...r, createdAt: new Date(Date.now() - r.minutesAgo * 60000).toISOString() },
+        { ...r, isDemo: true, createdAt: new Date(Date.now() - r.minutesAgo * 60000).toISOString() },
         list
       )
       list.push(inc)
@@ -54,39 +54,58 @@ function seed() {
 
 const isText = (value) => typeof value === 'string' && value.trim().length > 0
 const isDate = (value) => isText(value) && Number.isFinite(Date.parse(value))
-const isLink = (value) => value == null || isText(value)
 
-function isIncident(incident) {
-  return (
-    incident &&
-    isText(incident.id) &&
-    TYPES.includes(incident.type) &&
-    isText(incident.location) &&
-    isText(incident.description) &&
-    isDate(incident.createdAt) &&
-    PRIORITIES.includes(incident.priority) &&
-    STATUSES.includes(incident.status) &&
-    (incident.affected == null || (Number.isFinite(incident.affected) && incident.affected >= 0)) &&
-    (incident.coords == null || (Array.isArray(incident.coords) && incident.coords.length === 2 &&
-      incident.coords.every(Number.isFinite) && Math.abs(incident.coords[0]) <= 90 && Math.abs(incident.coords[1]) <= 180)) &&
-    Array.isArray(incident.reasons) && incident.reasons.every(isText) &&
-    Array.isArray(incident.history) && incident.history.every((entry) => entry && isDate(entry.at) && isText(entry.text)) &&
-    isLink(incident.possibleDuplicateOf) && isLink(incident.duplicateOf)
-  )
+function restoreIncident(incident) {
+  if (!incident || !isText(incident.id) || !TYPES.includes(incident.type) ||
+      !isText(incident.location) || !isText(incident.description) || !isDate(incident.createdAt)) return null
+
+  const count = incident.affected == null || incident.affected === '' ? null : Number(incident.affected)
+  const affected = Number.isFinite(count) && count >= 0 ? count : null
+  const suggestion = suggestPriority({ description: incident.description, affected })
+  const coords = incident.coords
+  const validCoords = Array.isArray(coords) && coords.length === 2 && coords.every(Number.isFinite) &&
+    Math.abs(coords[0]) <= 90 && Math.abs(coords[1]) <= 180
+  const history = Array.isArray(incident.history)
+    ? incident.history.filter((entry) => entry && isDate(entry.at) && isText(entry.text))
+    : []
+
+  // Recover optional metadata without discarding a saved report or changing its identity.
+  return {
+    ...incident,
+    isDemo: incident.isDemo === true,
+    affected,
+    priority: PRIORITIES.includes(incident.priority) ? incident.priority : suggestion.priority,
+    status: STATUSES.includes(incident.status) ? incident.status : 'Pending',
+    coords: validCoords ? coords : coordsFor(incident.location),
+    reasons: Array.isArray(incident.reasons) && incident.reasons.length && incident.reasons.every(isText)
+      ? incident.reasons : suggestion.reasons,
+    history: history.length ? history : [{ at: incident.createdAt, text: 'Report received' }],
+    possibleDuplicateOf: isText(incident.possibleDuplicateOf) ? incident.possibleDuplicateOf : null,
+    duplicateOf: isText(incident.duplicateOf) ? incident.duplicateOf : null,
+  }
 }
 
 function parseStoredIncidents(raw) {
   try {
     const data = JSON.parse(raw)
     if (!Array.isArray(data)) return null
+    // Recognize the complete, unmarked fixture batch written by the original startup.
+    // Requiring every expected ID and exact fixture content avoids treating an individual
+    // user report as a demo just because it mentions the same city or emergency.
+    const legacySamples = ORDERED_SAMPLES.map((sample, index) => data.find((incident) =>
+      incident && incident.isDemo == null && incident.id === `RR-${1041 + index}` &&
+      incident.type === sample.type && incident.location === sample.location &&
+      incident.description === sample.description && incident.affected === sample.affected
+    ))
+    const legacyIds = new Set(legacySamples.every(Boolean) ? legacySamples.map((incident) => incident.id) : [])
     const seen = new Set()
-    const list = data.filter((incident) => {
-      if (!isIncident(incident) || seen.has(incident.id)) return false
+    const list = data.filter((incident) => !legacyIds.has(incident?.id)).map(restoreIncident).filter((incident) => {
+      if (!incident || seen.has(incident.id)) return false
       seen.add(incident.id)
       return true
     })
     // Preserve a saved empty list and salvage valid records from a damaged list.
-    return data.length === 0 || list.length > 0 ? list : null
+    return list
   } catch {
     return null
   }
@@ -94,9 +113,18 @@ function parseStoredIncidents(raw) {
 
 export function load() {
   try {
-    return parseStoredIncidents(localStorage.getItem(KEY)) ?? seed()
+    // Normal use starts with submitted reports. Samples are loaded only by the demo button.
+    return parseStoredIncidents(localStorage.getItem(KEY)) ?? []
   } catch {}
-  return seed()
+  return []
+}
+
+function readSaved() {
+  try {
+    return parseStoredIncidents(localStorage.getItem(KEY))
+  } catch {
+    return null
+  }
 }
 
 export function save(list) {
@@ -112,9 +140,6 @@ export function useIncidents() {
   const [incidents, setIncidents] = useState(load)
   const current = useRef(incidents)
 
-  // Persist the initial demo/recovered data once; subsequent changes save before returning.
-  useEffect(() => { save(current.current) }, [])
-
   const commit = useCallback((list) => {
     if (!save(list)) return false
     current.current = list
@@ -122,34 +147,52 @@ export function useIncidents() {
     return true
   }, [])
 
-  // Keep multiple tabs (public form + coordinator dashboard) in sync.
+  // Storage events update other tabs; focus/pageshow also cover a suspended or restored tab.
   useEffect(() => {
-    const onStorage = (e) => {
-      if (e.key === KEY) {
-        const list = parseStoredIncidents(e.newValue)
-        if (list !== null) {
-          current.current = list
-          setIncidents(list)
-        }
+    const sync = () => {
+      const list = readSaved()
+      if (list !== null) {
+        current.current = list
+        setIncidents(list)
       }
     }
+    try {
+      if (localStorage.getItem(KEY) === null) {
+        // A fresh dataset must stay empty even when development reloads preserve old React state.
+        save([])
+        current.current = []
+        setIncidents([])
+      } else sync()
+    } catch {}
+
+    const onStorage = (e) => {
+      if (e.key === KEY || e.key === null) sync()
+    }
     window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
+    window.addEventListener('focus', sync)
+    window.addEventListener('pageshow', sync)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('focus', sync)
+      window.removeEventListener('pageshow', sync)
+    }
   }, [])
 
   // Builds the record from the current list and returns it, so the form can show the result.
   const addReport = (input) => {
+    const list = readSaved() ?? current.current
     const created = buildIncident(
       { ...input, createdAt: new Date().toISOString(), status: 'Pending' },
-      current.current
+      list
     )
-    if (!commit([...current.current, created])) throw new Error('Report could not be saved')
+    if (!commit([...list, created])) throw new Error('Report could not be saved')
     return created
   }
 
   const update = useCallback((id, patch, note) => {
+    const list = readSaved() ?? current.current
     commit(
-      current.current.map((i) =>
+      list.map((i) =>
         i.id === id
           ? { ...i, ...patch, history: note ? [...i.history, { at: new Date().toISOString(), text: note }] : i.history }
           : i
@@ -161,7 +204,7 @@ export function useIncidents() {
   const confirmDuplicate = (id, parentId) =>
     update(id, { duplicateOf: parentId, possibleDuplicateOf: null }, `Grouped with ${parentId}`)
   const dismissDuplicate = (id) => update(id, { possibleDuplicateOf: null }, 'Marked as not a duplicate')
-  const resetDemo = () => commit(seed())
+  const resetDemo = () => commit(seed((readSaved() ?? current.current).filter((incident) => !incident.isDemo)))
 
   return { incidents, addReport, setStatus, confirmDuplicate, dismissDuplicate, resetDemo }
 }

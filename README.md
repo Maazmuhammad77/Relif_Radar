@@ -2,6 +2,8 @@
 
 React + Vite + Tailwind CSS + Lucide + Leaflet/OpenStreetMap. Data lives in localStorage.
 
+The dashboard starts empty and updates from submitted reports. Use the existing **Reset demo data** button to load the sample incidents explicitly; it preserves submitted reports.
+
 ## Run
     npm install
     npm run dev        # http://localhost:5173
