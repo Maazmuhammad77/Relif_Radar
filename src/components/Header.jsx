@@ -12,7 +12,7 @@ export default function Header({ view, onNavigate }) {
           active ? 'bg-[#eef3f9] text-[#2f5d8c]' : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
         }`}
       >
-        <Icon size={16} aria-hidden />
+        <Icon size={17} aria-hidden />
         {label}
       </a>
     )

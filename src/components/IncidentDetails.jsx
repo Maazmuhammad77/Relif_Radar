@@ -5,10 +5,10 @@ import { PriorityBadge, StatusBadge, TypeIcon, formatTime, timeAgo } from './ui.
 export default function IncidentDetails({ incident, all, onClose, onStatus, onConfirmDup, onDismissDup, onSelect }) {
   if (!incident) {
     return (
-      <div className="hidden h-full min-h-[300px] flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center lg:flex">
+      <div className="hidden h-full min-h-[306px] flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-white p-8 text-center lg:flex">
         <MapPin size={28} className="text-slate-400" aria-hidden />
         <p className="mt-3 font-medium text-slate-700">Select an incident</p>
-        <p className="mt-1 text-sm text-slate-500">Choose a report from the list or the map to see its details and update its status.</p>
+        <p className="mt-2 text-sm text-slate-500">Choose a report from the list or the map to see its details and update its status.</p>
       </div>
     )
   }
